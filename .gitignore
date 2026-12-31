@@ -1,0 +1,5 @@
+pkg/
+pkg.new/
+build/
+.worktrees/
+.blood/
