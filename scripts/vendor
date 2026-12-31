@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# vendor: copy the pinned Blood packages into the git-ignored pkg/ and apply patches/ui/*.patch.
+#
+# usage: scripts/vendor [-h|--help]
+# Environment: BLOOD_SRC (a Blood checkout holding the pinned commit)
+# Exit: 0 ready, 1 failed, 2 usage
+set -euo pipefail
+case "${1:-}" in
+  -h|--help) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  '') ;;
+  *) echo "error: unknown option $1" >&2; exit 2 ;;
+esac
+cd "$(dirname "$0")/.."
+commit=0d07ddcf89721ce27cff19f8a346029fc0f28937 # v0.0.22
+src=${BLOOD_SRC:-/home/kevin/coding/blood/official/blood-code}
+stamp="$commit
+$(sha256sum patches/ui/*.patch)"
+[ "$(cat pkg/.stamp 2>/dev/null)" = "$stamp" ] && exit 0
+git -C "$src" cat-file -e "$commit^{commit}" 2>/dev/null \
+  || { echo "error: $src does not hold Blood commit $commit (set BLOOD_SRC)" >&2; exit 1; }
+rm -rf pkg.new
+mkdir pkg.new
+git -C "$src" archive "$commit" pkg/{abi,image,ui,verify} | tar x -C pkg.new
+# The patches build on each other, so they apply once, in name order, to a fresh copy.
+for p in patches/ui/*.patch; do
+  patch -d pkg.new -p1 --fuzz=0 --no-backup-if-mismatch -s < "$p" || { echo "error: $p did not apply" >&2; exit 1; }
+done
+printf '%s\n' "$stamp" > pkg.new/pkg/.stamp
+rm -rf pkg
+mv pkg.new/pkg pkg
+rmdir pkg.new

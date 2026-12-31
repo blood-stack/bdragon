@@ -1,0 +1,16 @@
+/// The command line and the caption's labels.
+namespace bdragoncore
+
+/// What the command line asked for; `bad` says why it was refused.
+pub struct Args { help: bool = false, version: bool = false, and_exit: bool = false, files: Vec<str> = [], bad: str = "" }
+
+pub fn parse_args(args: [str]) -> Args { Args {} }
+
+/// "2 / 5" for the second of five files; nothing for a single file. `at` counts from 0.
+pub fn count_label(at: u64, total: u64) -> str { "" }
+
+/// The next or previous file, stopping at both ends.
+pub fn step(at: u64, total: u64, forward: bool) -> u64 { 0u64 }
+
+/// `name` in at most `max` characters, cut in the middle with "…" so the extension stays.
+pub fn short_name(name: str, max: u64) -> str { "" }

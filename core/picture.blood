@@ -1,0 +1,22 @@
+/// Picture sizing, and the EXIF rotation `pkg/image` leaves to its caller.
+namespace bdragoncore
+
+/// A drawn size in points.
+@derive(Eq, Show, Copy)
+pub struct Fit { w: f32, h: f32 }
+
+/// The picture's size in points inside `max_w` by `max_h`, aspect kept, never enlarged past its
+/// own pixels at `scale` pixels per point.
+pub fn fit(img_w: u32, img_h: u32, max_w: f32, max_h: f32, scale: f32) -> Fit { Fit { w: 0.0, h: 0.0 } }
+
+/// The smallest JPEG decode scale (1, 2, 4 or 8 eighths) that still covers the wanted pixels.
+pub fn jpeg_eighths(w: u32, h: u32, want_w: u32, want_h: u32) -> u32 { 0u32 }
+
+/// The EXIF orientation, 1 to 8; 1 when a JPEG has none or its data is malformed.
+pub fn orientation(bytes: [u8]) -> u8 { 0u8 }
+
+/// True when the orientation swaps width and height.
+pub fn turned(orientation: u8) -> bool { false }
+
+/// The RGBA8 pixels of a `w` by `h` picture, turned upright.
+pub fn turn(pixels: [u8], w: u32, h: u32, orientation: u8) -> Vec<u8> { [] }

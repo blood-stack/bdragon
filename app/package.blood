@@ -1,0 +1,12 @@
+/// `bdragon`: the popup window and the picture loader.
+Package {
+    name: "bdragon"
+    version: "0.1.0"
+    entry: "bdragon.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "bdragoncore" }
+        Dep { name: "image" }
+        Dep { name: "ui", allow_ffi: true }
+    ]
+}

@@ -1,0 +1,7 @@
+/// The popup: one picture, its caption, and the drag.
+namespace bdragon
+
+pub fn run() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, ui.WindowHost } {
+    std.sys.Stdio.eprintln("bdragon: not built yet")
+    1u8
+}

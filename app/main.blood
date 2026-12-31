@@ -1,0 +1,8 @@
+/// `bdragon`: this file only provides the machine and window layers.
+namespace bdragon
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        bdragon.run()
+    }
+}

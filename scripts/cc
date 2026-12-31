@@ -1,0 +1,10 @@
+#!/bin/sh
+# C compiler for Blood: Clang 19 or later, with wgpu-native for the window.
+# Override with BDRAGON_CLANG=/path/to/clang.
+for c in "${BDRAGON_CLANG:-}" clang-19 clang-20 clang-21 clang; do
+  [ -n "$c" ] && command -v "$c" >/dev/null 2>&1 && { cc=$c; break; }
+done
+[ -n "${cc:-}" ] || { echo "scripts/cc: no Clang found. Run: sudo apt install clang-19 lld-19" >&2; exit 127; }
+w="${WGPU_NATIVE:-$HOME/.local/share/wgpu-native}"
+[ -d "$w/include" ] || { echo "scripts/cc: no wgpu-native at $w (set WGPU_NATIVE)" >&2; exit 127; }
+exec "$cc" -Wno-unused-command-line-argument -DUI_LINUX_HAS_WGPU=1 -I"$w/include" -I/usr/include/freetype2 -L"$w/lib" -Wl,-rpath,"$w/lib" "$@"

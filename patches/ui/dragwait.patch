@@ -1,0 +1,13 @@
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -764,8 +764,8 @@
+         x11_dnd_send(s, d.target, d.atoms.position, d.source, 0u, x11_dnd_pos(px, py),
+                      d.time, d.atoms.action_copy);
+         x11_dnd_send(s, d.target, d.atoms.drop, d.source, 0u, d.time, 0u, 0u);
+-        x11_dnd_pump(&d, mono_ns() + XDND_ACCEPT_NS, 2u);
+-        ok = d.finished ? d.finished_ok : (d.served || d.accepted);
++        x11_dnd_pump(&d, mono_ns() + XDND_HOLD_NS, 2u);
++        ok = d.finished && d.finished_ok;
+     }
+     // Hand the selection back: the target has the list, or refused it.
+     xcb_set_selection_owner(s->xcb, XCB_WINDOW_NONE, d.atoms.selection, d.time);

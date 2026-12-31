@@ -1,0 +1,5 @@
+/// `bdragoncore`: arguments, labels, sizing and picture rotation. No drawing code.
+Package {
+    name: "bdragoncore"
+    version: "0.1.0"
+}

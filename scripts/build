@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# build: compile bdragon with Blood and install it as ~/.local/bin/bdragon.
+#
+# usage: scripts/build [--check] [--dry-run] [-h|--help]
+#   --check    type-check and build to build/bdragon; install nothing
+#   --dry-run  show what would run; change nothing
+# Environment: BDRAGON_DEST (install path), BLOOD_CC, BLOOD_TOOLCHAIN (default 0.0.25)
+# Exit: 0 done, 1 build failed, 2 usage, 3 missing tool
+set -euo pipefail
+usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; }
+die() { local code=$1; shift; printf 'error: %s\n' "$*" >&2; exit "$code"; }
+check=0 dry=0
+for a in "$@"; do
+  case "$a" in
+    -h|--help) usage; exit 0 ;;
+    --check) check=1 ;;
+    --dry-run) dry=1 ;;
+    *) printf 'error: unknown option: %s\n' "$a" >&2; usage >&2; exit 2 ;;
+  esac
+done
+cd "$(dirname "$0")/.."
+dest=${BDRAGON_DEST:-$HOME/.local/bin/bdragon}
+[ "$check" -eq 0 ] || dest=$PWD/build/bdragon
+export PATH="$HOME/.blood/bin:$PATH" BLOOD_TOOLCHAIN="${BLOOD_TOOLCHAIN:-0.0.25}" BLOOD_CC="${BLOOD_CC:-$PWD/scripts/cc}"
+command -v blood >/dev/null || die 3 'blood not found; install it under ~/.blood/bin (see bloodlang.dev)'
+if [ "$dry" -eq 1 ]; then
+  printf 'would run: scripts/vendor\nwould run: blood check core app\nwould run: blood build bdragon.main --release -o %s\n' "$dest"
+  exit 0
+fi
+scripts/vendor || die 1 'vendor failed'
+blood check core app || die 1 'blood check failed'
+mkdir -p "$(dirname "$dest")"
+tmp=$(mktemp -d "$(dirname "$dest")/.bdragon.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+blood build bdragon.main --release -o "$tmp/bdragon" || die 1 'build failed; nothing was replaced'
+chmod 755 "$tmp/bdragon"
+mv -f "$tmp/bdragon" "$dest"
+printf 'built %s\n' "$dest"

@@ -1,0 +1,9 @@
+/// Reads one file as a picture at display size, or as a name card.
+namespace bdragon
+
+pub enum Shown { Picture { image: image.Image }, Name { kind: str } }
+
+/// The file at `path`, decoded to fit `max_w` by `max_h` points at `scale` pixels per point.
+pub fn load(path: str, max_w: f32, max_h: f32, scale: f32) -> Shown needs { std.sys.Fs } {
+    Shown.Name { kind: "file" }
+}
