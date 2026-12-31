@@ -7,16 +7,177 @@ pub struct Fit { w: f32, h: f32 }
 
 /// The picture's size in points inside `max_w` by `max_h`, aspect kept, never enlarged past its
 /// own pixels at `scale` pixels per point.
-pub fn fit(img_w: u32, img_h: u32, max_w: f32, max_h: f32, scale: f32) -> Fit { Fit { w: 0.0, h: 0.0 } }
+pub fn fit(img_w: u32, img_h: u32, max_w: f32, max_h: f32, scale: f32) -> Fit {
+    if img_w == 0 || img_h == 0 || max_w <= 0.0 || max_h <= 0.0 || scale <= 0.0 {
+        return Fit { w: 0.0, h: 0.0 }
+    }
+    let natural_w: f32 = img_w.to_f32() / scale
+    let natural_h: f32 = img_h.to_f32() / scale
+    let k: f32 = std.f32.min(std.f32.min(max_w / natural_w, max_h / natural_h), 1.0)
+    Fit { w: natural_w * k, h: natural_h * k }
+}
 
 /// The smallest JPEG decode scale (1, 2, 4 or 8 eighths) that still covers the wanted pixels.
-pub fn jpeg_eighths(w: u32, h: u32, want_w: u32, want_h: u32) -> u32 { 0u32 }
+pub fn jpeg_eighths(w: u32, h: u32, want_w: u32, want_h: u32) -> u32 {
+    let steps: [u32; 4] = [1, 2, 4, 8]
+    for e in steps {
+        let have_w: u64 = w.to_u64() * e.to_u64() / 8
+        let have_h: u64 = h.to_u64() * e.to_u64() / 8
+        if have_w >= want_w.to_u64() && have_h >= want_h.to_u64() {
+            return e
+        }
+    }
+    8
+}
 
 /// The EXIF orientation, 1 to 8; 1 when a JPEG has none or its data is malformed.
-pub fn orientation(bytes: [u8]) -> u8 { 0u8 }
+pub fn orientation(bytes: [u8]) -> u8 {
+    let n: u64 = bytes.len()
+    if n < 4 || bytes[0] != 0xff || bytes[1] != 0xd8 {
+        return 1
+    }
+    // Walk the marker segments from the start of image to the first scan, reading only within
+    // bounds: the file is untrusted.
+    loop (at: u64 = 2) {
+        if at + 1 >= n {
+            break 1
+        }
+        if bytes[at] != 0xff {
+            break 1
+        }
+        let marker: u8 = bytes[at + 1]
+        // A scan or end-of-image comes before any EXIF we could use.
+        if marker == 0xda || marker == 0xd9 {
+            break 1
+        }
+        // Standalone markers carry no length.
+        if marker == 0x01 || (marker >= 0xd0 && marker <= 0xd7) {
+            continue(at + 2)
+        }
+        if at + 3 >= n {
+            break 1
+        }
+        let len: u64 = (bytes[at + 2].to_u64() << 8) | bytes[at + 3].to_u64()
+        if len < 2 || at + 2 + len > n {
+            break 1
+        }
+        if marker == 0xe1 && len >= 8 {
+            let payload: u64 = at + 4
+            if bytes[payload] == 0x45
+                && bytes[payload + 1] == 0x78
+                && bytes[payload + 2] == 0x69
+                && bytes[payload + 3] == 0x66
+                && bytes[payload + 4] == 0x00
+                && bytes[payload + 5] == 0x00
+            {
+                break tiff_orientation(bytes[(payload + 6)..(at + 2 + len)])
+            }
+        }
+        continue(at + 2 + len)
+    }
+}
+
+priv fn read_u16(bytes: [u8], at: u64, big: bool) -> u16 {
+    let first: u16 = bytes[at].to_u16()
+    let second: u16 = bytes[at + 1].to_u16()
+    if big { (first << 8) | second } else { (second << 8) | first }
+}
+
+priv fn read_u32(bytes: [u8], at: u64, big: bool) -> u32 {
+    let b0: u32 = bytes[at].to_u32()
+    let b1: u32 = bytes[at + 1].to_u32()
+    let b2: u32 = bytes[at + 2].to_u32()
+    let b3: u32 = bytes[at + 3].to_u32()
+    if big {
+        (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+    } else {
+        (b3 << 24) | (b2 << 16) | (b1 << 8) | b0
+    }
+}
+
+/// IFD0's orientation tag in a TIFF block, or 1 when it is absent, malformed or out of range.
+priv fn tiff_orientation(tiff: [u8]) -> u8 {
+    let n: u64 = tiff.len()
+    if n < 8 {
+        return 1
+    }
+    let big: bool = if tiff[0] == 0x4d && tiff[1] == 0x4d {
+        true
+    } else if tiff[0] == 0x49 && tiff[1] == 0x49 {
+        false
+    } else {
+        return 1
+    }
+    if read_u16(tiff, 2, big) != 42 {
+        return 1
+    }
+    let ifd: u64 = read_u32(tiff, 4, big).to_u64()
+    if ifd + 2 > n {
+        return 1
+    }
+    let count: u64 = read_u16(tiff, ifd, big).to_u64()
+    let base: u64 = ifd + 2
+    loop (i: u64 = 0) {
+        if i >= count {
+            break 1
+        }
+        let e: u64 = base + i * 12
+        if e + 12 > n {
+            break 1
+        }
+        let tag: u16 = read_u16(tiff, e, big)
+        if tag == 0x0112 {
+            let kind: u16 = read_u16(tiff, e + 2, big)
+            let len: u32 = read_u32(tiff, e + 4, big)
+            if kind != 3 || len != 1 {
+                break 1
+            }
+            let value: u16 = read_u16(tiff, e + 8, big)
+            if value >= 1 && value <= 8 {
+                break value.to_u8()
+            }
+            break 1
+        }
+        continue(i + 1)
+    }
+}
 
 /// True when the orientation swaps width and height.
-pub fn turned(orientation: u8) -> bool { false }
+pub fn turned(orientation: u8) -> bool { orientation >= 5 && orientation <= 8 }
+
+/// The source pixel that lands on destination `(x, y)`, the inverse of the orientation table.
+priv fn source_point(x: u32, y: u32, w: u32, h: u32, orientation: u8) -> (u32, u32) {
+    match orientation {
+        2 => (w - 1 - x, y),
+        3 => (w - 1 - x, h - 1 - y),
+        4 => (x, h - 1 - y),
+        5 => (y, x),
+        6 => (y, h - 1 - x),
+        7 => (w - 1 - y, h - 1 - x),
+        8 => (w - 1 - y, x),
+        _ => (x, y),
+    }
+}
 
 /// The RGBA8 pixels of a `w` by `h` picture, turned upright.
-pub fn turn(pixels: [u8], w: u32, h: u32, orientation: u8) -> Vec<u8> { [] }
+pub fn turn(pixels: [u8], w: u32, h: u32, orientation: u8) -> Vec<u8> {
+    let upright: u8 = if orientation >= 1 && orientation <= 8 { orientation } else { 1 }
+    let expect: u64 = w.to_u64() * h.to_u64() * 4
+    if pixels.len() != expect {
+        return []
+    }
+    let dw: u32 = if turned(upright) { h } else { w }
+    let dh: u32 = if turned(upright) { w } else { h }
+    let out: Vec<u8> = Vec.with_capacity(dw.to_u64() * dh.to_u64() * 4)
+    for y in 0..dh {
+        for x in 0..dw {
+            let (sx, sy) = source_point(x, y, w, h, upright)
+            let at: u64 = (sy.to_u64() * w.to_u64() + sx.to_u64()) * 4
+            out.push(pixels[at])
+            out.push(pixels[at + 1])
+            out.push(pixels[at + 2])
+            out.push(pixels[at + 3])
+        }
+    }
+    out
+}

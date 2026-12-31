@@ -1,0 +1,191 @@
+namespace bdragoncore
+
+/// Sizes are floats in points, so compare with a tolerance.
+priv fn near(a: f32, b: f32) -> bool {
+    std.f32.abs(a - b) < 0.01
+}
+
+priv fn put16(big: bool, mut out: Vec<u8>, v: u16) {
+    let hi: u8 = (v >> 8).to_u8()
+    let lo: u8 = v.to_u8()
+    if big {
+        out.push(hi)
+        out.push(lo)
+    } else {
+        out.push(lo)
+        out.push(hi)
+    }
+}
+
+priv fn put32(big: bool, mut out: Vec<u8>, v: u32) {
+    let b3: u8 = (v >> 24).to_u8()
+    let b2: u8 = (v >> 16).to_u8()
+    let b1: u8 = (v >> 8).to_u8()
+    let b0: u8 = v.to_u8()
+    if big {
+        out.push(b3)
+        out.push(b2)
+        out.push(b1)
+        out.push(b0)
+    } else {
+        out.push(b0)
+        out.push(b1)
+        out.push(b2)
+        out.push(b3)
+    }
+}
+
+/// An APP1 `Exif\0\0` segment whose IFD0 holds one orientation entry.
+priv fn exif_segment(big: bool, value: u16) -> Vec<u8> {
+    let out: Vec<u8> = [0xff, 0xe1, 0x00, 0x22]
+    for b in std.bytes.of_str("Exif") { out.push(b) }
+    out.push(0x00)
+    out.push(0x00)
+    let order: u16 = if big { 0x4d4d } else { 0x4949 }
+    put16(big, mut out, order)
+    put16(big, mut out, 42)
+    put32(big, mut out, 8)
+    put16(big, mut out, 1)
+    put16(big, mut out, 0x0112)
+    put16(big, mut out, 3)
+    put32(big, mut out, 1)
+    put16(big, mut out, value)
+    put16(big, mut out, 0)
+    put32(big, mut out, 0)
+    out
+}
+
+/// A JPEG-shaped stream: SOI, one APP1 segment, then EOI.
+priv fn jpeg_with_exif(big: bool, value: u16) -> Vec<u8> {
+    let out: Vec<u8> = [0xff, 0xd8]
+    for b in move exif_segment(big, value) { out.push(b) }
+    out.push(0xff)
+    out.push(0xd9)
+    out
+}
+
+/// The destination of source pixel `(sx, sy)` under an EXIF orientation, read as the usual
+/// orientation table rather than as its inverse.
+priv fn placed(sx: u32, sy: u32, w: u32, h: u32, orientation: u8) -> (u32, u32) {
+    match orientation {
+        1 => (sx, sy),
+        2 => (w - 1 - sx, sy),
+        3 => (w - 1 - sx, h - 1 - sy),
+        4 => (sx, h - 1 - sy),
+        5 => (sy, sx),
+        6 => (h - 1 - sy, sx),
+        7 => (h - 1 - sy, w - 1 - sx),
+        _ => (sy, w - 1 - sx),
+    }
+}
+
+/// A 2 by 3 source whose every pixel is distinguishable by its first byte.
+priv fn swatch(w: u32, h: u32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for i in 0..(w.to_u64() * h.to_u64()) {
+        let v: u8 = (i * 10).to_u8()
+        out.push(v)
+        out.push(v + 1)
+        out.push(v + 2)
+        out.push(255)
+    }
+    out
+}
+
+test "landscape_picture_fills_the_height" {
+    let f = fit(4000, 3000, 1152.0, 648.0, 1.0)
+    assert near(f.h, 648.0)
+    assert near(f.w, 864.0)
+}
+
+test "portrait_picture_fills_the_height" {
+    let f = fit(3000, 4000, 1152.0, 648.0, 1.0)
+    assert near(f.h, 648.0)
+    assert near(f.w, 486.0)
+}
+
+test "small_picture_is_never_enlarged" {
+    let f = fit(300, 200, 1152.0, 648.0, 1.0)
+    assert near(f.w, 300.0)
+    assert near(f.h, 200.0)
+}
+
+test "fit_shrinks_less_on_a_denser_display" {
+    let plain = fit(1200, 800, 1152.0, 648.0, 1.0)
+    assert near(plain.w, 972.0)
+    assert near(plain.h, 648.0)
+    let dense = fit(1200, 800, 1152.0, 648.0, 1.40625)
+    assert near(dense.w, 1200.0 / 1.40625)
+    assert near(dense.h, 800.0 / 1.40625)
+}
+
+test "zero_sides_give_no_picture" {
+    let f = fit(0, 0, 1152.0, 648.0, 1.0)
+    assert near(f.w, 0.0)
+    assert near(f.h, 0.0)
+}
+
+test "jpeg_eighths_takes_half_for_a_small_want" {
+    assert jpeg_eighths(4000, 3000, 900, 675) == 2
+}
+
+test "jpeg_eighths_keeps_full_size_at_a_big_want" {
+    assert jpeg_eighths(4000, 3000, 4000, 3000) == 8
+    assert jpeg_eighths(4000, 3000, 500, 375) == 1
+}
+
+test "orientation_reads_little_endian" {
+    assert orientation(jpeg_with_exif(false, 6)) == 6
+}
+
+test "orientation_reads_big_endian" {
+    assert orientation(jpeg_with_exif(true, 6)) == 6
+}
+
+test "orientation_without_exif_is_one" {
+    let plain: Vec<u8> = [0xff, 0xd8, 0xff, 0xda, 0x00, 0x08, 0x00, 0x00]
+    assert orientation(plain) == 1
+    assert orientation([]) == 1
+    assert orientation([0x89, 0x50, 0x4e, 0x47]) == 1
+}
+
+test "orientation_segment_past_the_end_is_one" {
+    // APP1 says it holds 4000 bytes in a 12 byte stream.
+    let broken: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0x0f, 0xa0, 0x00, 0x00, 0xff, 0xd9]
+    assert orientation(broken) == 1
+}
+
+test "orientation_out_of_range_and_unset_are_one" {
+    assert orientation(jpeg_with_exif(false, 9)) == 1
+    assert orientation(jpeg_with_exif(false, 0)) == 1
+}
+
+test "turn_paints_a_2_by_3_eight_ways" {
+    let w: u32 = 2
+    let h: u32 = 3
+    let src: Vec<u8> = swatch(w, h)
+    for o in 1..=8 {
+        let o8: u8 = o.to_u8()
+        let got: Vec<u8> = turn(src, w, h, o8)
+        let dw: u32 = if turned(o8) { h } else { w }
+        let dh: u32 = if turned(o8) { w } else { h }
+        assert got.len() == dw.to_u64() * dh.to_u64() * 4
+        for sy in 0..h {
+            for sx in 0..w {
+                let (dx, dy) = placed(sx, sy, w, h, o8)
+                let from: u64 = (sy.to_u64() * w.to_u64() + sx.to_u64()) * 4
+                let to: u64 = (dy.to_u64() * dw.to_u64() + dx.to_u64()) * 4
+                for c in 0..4 {
+                    assert got[to + c] == src[from + c]
+                }
+            }
+        }
+    }
+}
+
+test "turn_of_a_normal_picture_copies_it" {
+    let src: Vec<u8> = swatch(2, 3)
+    let got: Vec<u8> = turn(src, 2, 3, 1)
+    assert std.bytes.eq(got, src)
+}
+
