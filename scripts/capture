@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# capture: save a real picture of the popup from a private X display.
+#
+# usage: scripts/capture OUT.png FILE...
+# Environment: BDRAGON_BIN (default: build/bdragon; run scripts/build --check first)
+# Exit: 0 saved, 1 failed, 2 usage
+set -euo pipefail
+if [ "${1:-}" = --inside ]; then
+  bin=$2 out=$3; shift 3
+  "$bin" "$@" & pid=$!
+  trap 'kill "$pid" 2>/dev/null' EXIT
+  win=
+  for _ in $(seq 1 100); do
+    win=$(xdotool search --onlyvisible --class bdragon 2>/dev/null | head -1 || true)
+    [ -n "$win" ] && break
+    sleep 0.1
+  done
+  [ -n "$win" ] || { echo "error: no popup" >&2; exit 1; }
+  sleep 1
+  eval "$(xdotool getwindowgeometry --shell "$win" | sed 's/^/G_/')"
+  # A Vulkan surface is not in the window's own pixmap, so crop the root.
+  import -window root -crop "${G_WIDTH}x$G_HEIGHT+$G_X+$G_Y" +repage "$out"
+  echo "captured $out ${G_WIDTH}x$G_HEIGHT"
+  exit 0
+fi
+case "${1:-}" in -h|--help) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+[ $# -ge 2 ] || { echo "usage: scripts/capture OUT.png FILE..." >&2; exit 2; }
+bin=${BDRAGON_BIN:-$(cd "$(dirname "$0")/.." && pwd)/build/bdragon}
+[ -x "$bin" ] || { echo "error: $bin is missing; run scripts/build --check" >&2; exit 1; }
+export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+unset WAYLAND_DISPLAY
+exec xvfb-run -a -n 540 -s "-screen 0 1920x1080x24 -noreset" "$0" --inside "$bin" "$@"
