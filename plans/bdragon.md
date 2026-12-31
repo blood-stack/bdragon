@@ -304,4 +304,6 @@ Rollback: revert the linux-config commit and re-apply the two files. `dragon` st
 - [x] Public repository `blood-stack/bdragon`, with topics and a generated 1280x640 card.
 - [x] Section 31 on bloodstack.dev, with a drag sample tested in Chrome.
 - [ ] Upload `assets/social-preview.png` under Settings, General, Social preview.
-- [ ] Speed gate: start-up is over 500 ms, so the linux-config shortcuts still run `dragon`.
+- [x] Shortcuts: `dg`, `dgh` and ranger `dg` run bdragon, approved by Kevin despite the missed speed gate.
+  banger reads the same `rc.conf`; `dg` with two marked files passed in both on a private display.
+- [ ] Start-up is still over the 500 ms gate.
