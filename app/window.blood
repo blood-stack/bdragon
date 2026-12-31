@@ -1,7 +1,400 @@
 /// The popup: one picture, its caption, and the drag.
 namespace bdragon
 
+/// The frame around the window, in points.
+const FRAME_PT: f32 = 2.0
+/// The caption bar's own height, above the rule.
+const BAR_PT: f32 = 32.0
+/// The red rule above the caption bar.
+const RULE_PT: f32 = 2.0
+/// The frame, the rule and the caption bar together: what surrounds the picture box.
+const CHROME_PT: f32 = FRAME_PT * 2.0 + RULE_PT + BAR_PT
+/// The window never draws smaller than this.
+const MIN_W_PT: f32 = 280.0
+const MIN_H_PT: f32 = 120.0
+/// A left press that travels this far, in points, starts the drag.
+const DRAG_TRAVEL_PT: f32 = 4.0
+/// How long one frame waits for host events before drawing again.
+const POLL_MS: u64 = 50u64
+/// Room for a burst of pointer and key events in one frame.
+const EVENTS: u64 = 32u64
+/// The caption face, bound on the user's own font slot.
+const FACE_PT: u8 = ui.FACE_USER
+const FAMILY: str = "Hack Nerd Font"
+const NAME_PT: f32 = 13.0
+const CARD_PT: f32 = 20.0
+const CAPTION_PAD_X: f32 = 6.0
+
+/// The message the scene carries; the window reads its host events directly, so nothing sends one.
+@derive(Eq, Show, Copy)
+pub enum Msg { None }
+
+/// The one picture on show, and what the caption says about it.
+pub struct Pop {
+    /// Every file, absolute, dragged as a set.
+    files: Vec<str> = []
+    /// The basename of every file, for the caption.
+    bases: Vec<str> = []
+    /// Which file the window shows.
+    at: u64 = 0
+    /// The picture on the GPU, when the file decoded.
+    image: Option<ui.ImageId> = Option.None
+    /// The picture's drawn size in points; the whole box for a name card.
+    pic_w: f32 = 0.0
+    pic_h: f32 = 0.0
+    /// The window's size in points.
+    win_w: f32 = MIN_W_PT
+    win_h: f32 = MIN_H_PT
+    /// The name card's `folder` or upper-case extension; empty while a picture shows.
+    kind: str = ""
+    /// The caption's `2 / 5`, or empty for a single file.
+    count: str = ""
+    quit: bool = false
+}
+
+priv fn ground() -> ui.Color { ui.Color.srgb(10u8, 10u8, 10u8, 1.0) }
+priv fn frame_ink() -> ui.Color { ui.Color.srgb(101u8, 11u8, 25u8, 1.0) }
+priv fn bar_ink() -> ui.Color { ui.Color.srgb(27u8, 23u8, 24u8, 1.0) }
+priv fn rule_ink() -> ui.Color { ui.Color.srgb(234u8, 42u8, 67u8, 1.0) }
+priv fn name_ink() -> ui.Color { ui.Color.srgb(244u8, 242u8, 238u8, 1.0) }
+priv fn count_ink() -> ui.Color { ui.Color.srgb(255u8, 66u8, 88u8, 1.0) }
+
+/// How many characters `s` holds.
+priv fn chars_of(s: str) -> u64 {
+    let n: u64 = 0u64
+    for _c: u32 in s.chars() {
+        n += 1u64
+    }
+    n
+}
+
+/// `text` cut in the middle to fit `avail` points, or whole when it already fits or cannot be
+/// measured. The extension stays visible.
+priv fn fit_text(mut v: ui.View<Msg>, text: str, font: ui.Font, avail: f32) -> str {
+    let full: f32 = v.measure_text(text.clone(), font)
+    if full <= 0.0 || full <= avail {
+        return text.clone()
+    }
+    let n: u64 = chars_of(text)
+    if n == 0u64 {
+        return text.clone()
+    }
+    let room_f: f32 = n.to_f32() * avail / full
+    let room: u64 = if room_f < 1.0 { 1u64 } else { room_f.to_u64() }
+    bdragoncore.short_name(text, room)
+}
+
+/// The caption bar: the name at the left, the count at the right.
+priv fn draw_caption(s: Pop, mut v: ui.View<Msg>) {
+    let name_font: ui.Font = ui.Font.sized(NAME_PT, FACE_PT)
+    let count_font: ui.Font = ui.Font.sized(NAME_PT, FACE_PT)
+    let name_st: ui.StyleId = v.style(ui.Style { color: .Some(name_ink()), font: name_font })
+    let count_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(count_ink())
+        font: count_font
+        text_align: .Some(ui.TextAlign.Right)
+    })
+    let bar_st: ui.StyleId = v.style(ui.Style { bg: .Some(bar_ink()) })
+    let room: f32 = s.win_w - FRAME_PT * 2.0 - CAPTION_PAD_X * 2.0
+    let count_room: f32 = if s.count.len > 0u64 { v.measure_text(s.count.clone(), count_font) + CAPTION_PAD_X } else { 0.0 }
+    let name_room: f32 = std.f32.max(room - count_room, 1.0)
+    let base: str = if s.at < s.bases.len() { s.bases[s.at].clone() } else { "" }
+    v.row("bar", ui.Box {
+        w: .Fill
+        h: .Fixed { pt: BAR_PT }
+        pad: ui.Insets.xy(CAPTION_PAD_X, 0.0)
+        style: bar_st
+        align: .Center
+        justify: .SpaceBetween
+    }) { mut v =>
+        v.text("name", fit_text(mut v, base, name_font, name_room), name_st)
+        if s.count.len > 0u64 {
+            v.text("count", s.count.clone(), count_st)
+        }
+    }
+}
+
+/// The picture box: the decoded picture, or the name card a folder or a broken file gets.
+priv fn draw_art(s: Pop, mut v: ui.View<Msg>) {
+    let card_font: ui.Font = ui.Font.sized(CARD_PT, FACE_PT)
+    let card_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(name_ink())
+        font: card_font
+        text_align: .Some(ui.TextAlign.Center)
+    })
+    let kind_st: ui.StyleId = v.style(ui.Style {
+        color: .Some(count_ink())
+        font: card_font
+        text_align: .Some(ui.TextAlign.Center)
+    })
+    v.stack("art", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        match s.image {
+            .Some(id) => {
+                v.col("pic-box", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.image("pic", ui.Size { w: s.pic_w, h: s.pic_h }, id)
+                }
+            },
+            .None => {
+                let base: str = if s.at < s.bases.len() { s.bases[s.at].clone() } else { "" }
+                let room: f32 = std.f32.max(s.win_w - FRAME_PT * 2.0 - 8.0, 1.0)
+                v.col("card", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 2.0 }) { mut v =>
+                    v.text("card-name", fit_text(mut v, base, card_font, room), card_st)
+                    v.text("card-kind", s.kind.clone(), kind_st)
+                }
+            },
+        }
+    }
+}
+
+/// The whole frame: a red frame, the ground, the rule, the caption, and the picture.
+priv fn draw_pop(s: Pop, mut v: ui.View<Msg>) {
+    let frame_st: ui.StyleId = v.style(ui.Style { bg: .Some(frame_ink()) })
+    let body_st: ui.StyleId = v.style(ui.Style { bg: .Some(ground()) })
+    let rule_st: ui.StyleId = v.style(ui.Style { bg: .Some(rule_ink()) })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        // The red frame fills the window; the ground sits inset by the frame's width.
+        v.rect("frame", ui.Box { w: .Fill, h: .Fill, style: frame_st })
+        v.col("body", ui.Box {
+            w: .Fill
+            h: .Fill
+            pad: ui.Insets.all(FRAME_PT)
+        }) { mut v =>
+            v.stack("inner", ui.Box { w: .Fill, h: .Fill, style: body_st }) { mut v =>
+                v.col("content", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: RULE_PT }, style: rule_st })
+                    draw_caption(s, mut v)
+                    draw_art(s, mut v)
+                }
+            }
+        }
+    }
+}
+
+impl ui.App<Msg> for Pop {
+    fn draw(s: Pop, mut v: ui.View<Msg>) {
+        draw_pop(s, mut v)
+    }
+
+    fn on(mut s: Pop, msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+        match msg {
+            .None => ()
+        }
+    }
+}
+
+/// The basename of an absolute path.
+priv fn base_name(path: str) -> str {
+    let flavor: std.path.PathFlavor = std.path.host_flavor()
+    try { std.path.file_name_in(flavor, path)? } catch { std.NotFound {} => path.clone() }
+}
+
+/// One line on stdout.
+priv fn say(text: str) -> bool needs { std.sys.Stdio } {
+    let bytes: Vec<u8> = std.bytes.of_str(text)
+    // A broken pipe loses the line, never the window, so the answer is false, not a failure.
+    try {
+        std.sys.Stdio.write_out(bytes.view_of())?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// One `bdragon: TEXT` line on stderr.
+priv fn err(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bdragon: ${text}")
+}
+
+/// Whether anything stands at `path`.
+priv fn present(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+/// The usable monitor area under the pointer, its origin, and its scale.
+priv fn monitor(sh: ui.Window) -> (f32, f32, f32, f32, f32) needs { ui.WindowHost } {
+    match sh.display_at_pointer() {
+        .Some(m) => {
+            let box: [f32; 4] = std.simd.f32x4.to_array(m.visible)
+            let scale: f32 = if m.scale > 0.0 { m.scale } else { 1.0 }
+            if box[2] > 0.0 && box[3] > 0.0 {
+                (box[0], box[1], box[2], box[3], scale)
+            } else {
+                (0.0, 0.0, 1920.0, 1080.0, scale)
+            }
+        },
+        .None => (0.0, 0.0, 1920.0, 1080.0, 1.0),
+    }
+}
+
+/// Loads the file at `at`, uploads it, sizes and centres the window, and shows it.
+priv fn place(mut pop: Pop, mut sh: ui.Window, mut sc: ui.Scene<Msg>, at: u64) needs { std.sys.Fs, ui.WindowHost } {
+    let (ox, oy, usable_w, usable_h, scale) = monitor(sh)
+    // The picture box: 60% of the monitor across, and 60% down with the chrome left out.
+    let box_w: f32 = std.f32.max(usable_w * 0.6, 1.0)
+    let box_h: f32 = std.f32.max(usable_h * 0.6 - CHROME_PT, 1.0)
+    pop.at = at
+    pop.count = bdragoncore.count_label(at, pop.files.len())
+    let path: str = pop.files[at].clone()
+    let shown: Shown = bdragon.load(path, box_w, box_h, scale)
+    // The picture leaves the GPU before its replacement lands.
+    match pop.image {
+        .Some(old) => {
+            sh.release_image(old)
+            pop.image = Option.None
+        },
+        .None => (),
+    }
+    pop.kind = ""
+    match shown {
+        .Picture { image } => {
+            let fit: bdragoncore.Fit = bdragoncore.fit(image.w, image.h, box_w, box_h, scale)
+            pop.pic_w = fit.w
+            pop.pic_h = fit.h
+            let id: ui.ImageId = sh.upload_image(image.pixels.view_of(), image.w.to_u64(), image.h.to_u64())
+            pop.image = if id.is_none() { Option<ui.ImageId>.None } else { Option<ui.ImageId>.Some { value: id } }
+        },
+        .Name { kind } => {
+            pop.pic_w = MIN_W_PT - FRAME_PT * 2.0
+            pop.pic_h = MIN_H_PT - CHROME_PT
+            pop.kind = kind.clone()
+        },
+    }
+    pop.win_w = std.f32.max(pop.pic_w + FRAME_PT * 2.0, MIN_W_PT)
+    pop.win_h = std.f32.max(pop.pic_h + CHROME_PT, MIN_H_PT)
+    sh.set_logical_size(pop.win_w.to_u32(), pop.win_h.to_u32())
+    sc.input(mut pop, ui.Input.Resize { width: pop.win_w, height: pop.win_h })
+    sc.invalidate()
+    // Centre on the monitor under the pointer.
+    let at_x: f32 = ox + std.f32.max(usable_w - pop.win_w, 0.0) * 0.5
+    let at_y: f32 = oy + std.f32.max(usable_h - pop.win_h, 0.0) * 0.5
+    let _ = sh.set_panel_origin(at_x, at_y)
+}
+
+/// One key press from the raw host stream, through the engine's wire decoder.
+priv fn key_of(e: ui.engine.HostEvent) -> Option<ui.KeyIn> {
+    if e.kind != ui.engine.EV_KEY || e.a <= 0 {
+        return Option<ui.KeyIn>.None
+    }
+    Option<ui.KeyIn>.Some { value: ui.engine.mac_key(e.a) }
+}
+
+/// The popup's whole life. Returns the exit code.
 pub fn run() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, ui.WindowHost } {
-    std.sys.Stdio.eprintln("bdragon: not built yet")
-    1u8
+    let argv: Vec<str> = std.os.args()
+    let args: bdragoncore.Args = bdragoncore.parse_args(argv.view_of())
+    if args.help {
+        let _ = say("usage: bdragon [-x|--and-exit] [--] FILE...\n")
+        return 0u8
+    }
+    if args.version {
+        let _ = say("bdragon 0.1.0\n")
+        return 0u8
+    }
+    if args.bad.len > 0u64 {
+        err(args.bad)
+        return 2u8
+    }
+    // Every file is checked before the window opens.
+    let files: Vec<str> = Vec.with_capacity<str>(args.files.len())
+    let bases: Vec<str> = Vec.with_capacity<str>(args.files.len())
+    for given in args.files {
+        let absolute: Option<str> = try { Option<str>.Some { value: std.path.resolve(given)? } } catch { std.sys.IoError { .. } => Option<str>.None }
+        let path: str = match absolute {
+            .Some(p) => if present(p) { p } else { given.clone() },
+            .None => given.clone(),
+        }
+        if !present(path) {
+            err("${given}: no such file")
+            return 1u8
+        }
+        bases.push(base_name(path))
+        files.push(path)
+    }
+    let pop: Pop = Pop { files: files, bases: bases, count: bdragoncore.count_label(0u64, files.len()) }
+    let sh: ui.Window = ui.Window.open(MIN_W_PT, MIN_H_PT, "bdragon", .Dark, .FloatingPanel { start_hidden: true })
+    if !sh.is_open() {
+        err("no window opened")
+        return 1u8
+    }
+    defer sh.close()
+    let _ = sh.font(FACE_PT, FAMILY, 0u8)
+    let sc: ui.Scene<Msg> = ui.Scene.open<Msg>(4096u64, MIN_W_PT, MIN_H_PT)
+    sc.prefer(.Instant)
+    let text: ui.OutlineText = ui.OutlineText {}
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(EVENTS, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    place(mut pop, mut sh, mut sc, 0u64)
+    let shown_at: Option<u64> = Option<u64>.Some { value: 0u64 }
+    sh.set_visible(true)
+    let _ = sh.set_cursor(.Pointer)
+    // The press the drag started from, and whether this press already offered its files.
+    let press: Option<(f32, f32)> = Option.None
+    let drag_fired: bool = false
+    let done: bool = false
+    loop {
+        sc.input(mut pop, ui.Input.Tick { now_ns: std.sys.Clock.now() })
+        let kind: ui.engine.FrameKind = sc.step(pop, mut sh, text)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut sc, kind, sc.wants_frame())
+        }
+        let open: bool = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, EVENTS)
+            sh.poll_inputs(POLL_MS, mut into, mut sc, mut pop, text)
+        }
+        for k in 0..EVENTS {
+            let he: ui.engine.HostEvent = ev[k]
+            let hx: f32 = he.a.to_f32() / 16.0f32
+            let hy: f32 = he.b.to_f32() / 16.0f32
+            if he.kind == ui.engine.EV_DOWN {
+                let button: u32 = (he.mods & ui.engine.BUTTON_MASK) >> ui.engine.BUTTON_SHIFT
+                if button == 0u32 {
+                    press = Option<(f32, f32)>.Some { value: (hx, hy) }
+                    drag_fired = false
+                }
+            } else if he.kind == ui.engine.EV_MOVE {
+                let from: Option<(f32, f32)> = press
+                match from {
+                    .Some((sx, sy)) => {
+                        if !drag_fired && std.f32.hypot(hx - sx, hy - sy) >= DRAG_TRAVEL_PT {
+                            drag_fired = true
+                            // `drag_files` blocks until the button is released and swallows that
+                            // release, so the press ends here either way.
+                            press = Option<(f32, f32)>.None
+                            let dropped: bool = sh.drag_files(pop.files.view_of())
+                            if dropped && args.and_exit {
+                                done = true
+                            }
+                        }
+                    },
+                    .None => (),
+                }
+            } else if he.kind == ui.engine.EV_UP {
+                press = Option<(f32, f32)>.None
+                drag_fired = false
+            } else if he.kind == ui.engine.EV_QUIT {
+                done = true
+            } else {
+                match key_of(he) {
+                    .Some(key) => match key {
+                        .Escape => done = true,
+                        .Char { ch } => if ch == 113u32 { done = true },
+                        .Left => pop.at = bdragoncore.step(pop.at, pop.files.len(), false),
+                        .Right => pop.at = bdragoncore.step(pop.at, pop.files.len(), true),
+                        .Tab | .Enter | .Backspace | .Space | .Delete | .Home | .End | .PageUp | .PageDown | .Up | .Down | .F | .Hotkey => (),
+                    },
+                    .None => (),
+                }
+            }
+            ev[k] = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+        }
+        if pop.at != shown_at.unwrap_or(0u64) || shown_at.is_none() {
+            place(mut pop, mut sh, mut sc, pop.at)
+            shown_at = Option<u64>.Some { value: pop.at }
+        }
+        if !open || pop.quit || done {
+            break
+        }
+    }
+    match pop.image {
+        .Some(id) => sh.release_image(id),
+        .None => (),
+    }
+    0u8
 }
