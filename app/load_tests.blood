@@ -1,0 +1,174 @@
+namespace bdragon
+
+/// A solid `w` by `h` RGBA picture, made here so no test reads a user file.
+priv fn solid(w: u32, h: u32, colour: u8) -> image.Image {
+    let pixels: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for _ in 0u64..(w.to_u64() * h.to_u64()) {
+        pixels.push(colour)
+        pixels.push(colour)
+        pixels.push(colour)
+        pixels.push(255)
+    }
+    image.Image { w, h, pixels: move pixels }
+}
+
+/// The name card's kind, or `picture` when a picture came back instead.
+priv fn kind_of(s: Shown) -> str {
+    match s {
+        .Name { kind } => kind.clone(),
+        .Picture { .. } => "picture",
+    }
+}
+
+/// The picture, or fail the test when a name card came back instead.
+priv fn picture_of(move s: Shown) -> image.Image {
+    match s {
+        .Picture { image } => image,
+        .Name { kind } => {
+            dbg(kind)
+            assert false
+            image.Image { w: 0u32, h: 0u32, pixels: [] }
+        },
+    }
+}
+
+priv fn put16(big: bool, mut out: Vec<u8>, v: u16) {
+    let hi: u8 = (v >> 8).to_u8()
+    let lo: u8 = v.to_u8()
+    if big {
+        out.push(hi)
+        out.push(lo)
+    } else {
+        out.push(lo)
+        out.push(hi)
+    }
+}
+
+priv fn put32(big: bool, mut out: Vec<u8>, v: u32) {
+    let b3: u8 = (v >> 24).to_u8()
+    let b2: u8 = (v >> 16).to_u8()
+    let b1: u8 = (v >> 8).to_u8()
+    let b0: u8 = v.to_u8()
+    if big {
+        out.push(b3)
+        out.push(b2)
+        out.push(b1)
+        out.push(b0)
+    } else {
+        out.push(b0)
+        out.push(b1)
+        out.push(b2)
+        out.push(b3)
+    }
+}
+
+/// A JPEG with an APP1 `Exif\0\0` segment holding IFD0 orientation `value` (6 turns the
+/// picture a quarter turn clockwise, so its sides swap).
+priv fn jpeg_with_orientation(source: image.Image, quality: u32, big: bool, value: u16) -> Vec<u8> fails { image.Error } {
+    let out: Vec<u8> = [0xff, 0xd8]
+    out.push(0xff)
+    out.push(0xe1)
+    out.push(0x00)
+    out.push(0x22)
+    for b in std.bytes.of_str("Exif") { out.push(b) }
+    out.push(0x00)
+    out.push(0x00)
+    put16(big, mut out, if big { 0x4d4d } else { 0x4949 })
+    put16(big, mut out, 42)
+    put32(big, mut out, 8)
+    put16(big, mut out, 1)
+    put16(big, mut out, 0x0112)
+    put16(big, mut out, 3)
+    put32(big, mut out, 1)
+    put16(big, mut out, value)
+    put16(big, mut out, 0)
+    put32(big, mut out, 0)
+    let jpeg: Vec<u8> = image.jpeg_encode(source, quality)?
+    for i in 2u64..jpeg.len() {
+        out.push(jpeg[i])
+    }
+    out
+}
+
+test "a JPEG fits the box" {
+    provide { std.sys.Host } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bdragon_load_jpeg")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path: str = td.join("picture.jpg")?
+        let jpeg: Vec<u8> = image.jpeg_encode(solid(600u32, 400u32, 128u8), 80)?
+        std.sys.Fs.write(path, jpeg)?
+        let shown: Shown = load(path, 50.0, 50.0, 4.0)
+        let img: image.Image = picture_of(move shown)
+        assert img.w == 200u32 && img.h >= 131u32 && img.h <= 135u32
+        assert img.pixels.len() == img.w.to_u64() * img.h.to_u64() * 4
+    }
+}
+
+test "a PNG keeps alpha" {
+    provide { std.sys.Host } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bdragon_load_png")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path: str = td.join("alpha.png")?
+        let source: image.Image = image.Image {
+            w: 2u32,
+            h: 2u32,
+            pixels: [10u8, 20u8, 30u8, 255u8, 40u8, 50u8, 60u8, 128u8, 70u8, 80u8, 90u8, 0u8, 5u8, 6u8, 7u8, 64u8],
+        }
+        let png: Vec<u8> = image.png_encode(source)?
+        std.sys.Fs.write(path, png)?
+        let shown: Shown = load(path, 100.0, 100.0, 1.0)
+        let img: image.Image = picture_of(move shown)
+        assert img.w == 2u32 && img.h == 2u32
+        assert img.pixels[3] == 255u8
+        assert img.pixels[7] == 128u8
+        assert img.pixels[11] == 0u8
+        assert img.pixels[15] == 64u8
+    }
+}
+
+test "an orientation-6 JPEG comes back portrait" {
+    provide { std.sys.Host } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bdragon_load_exif")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path: str = td.join("turned.jpg")?
+        let jpeg: Vec<u8> = jpeg_with_orientation(solid(200u32, 100u32, 200u8), 80, false, 6u16)?
+        std.sys.Fs.write(path, jpeg)?
+        let shown: Shown = load(path, 300.0, 300.0, 1.0)
+        let img: image.Image = picture_of(move shown)
+        assert img.w == 100u32 && img.h == 200u32
+        assert img.pixels.len() == 100u64 * 200u64 * 4u64
+    }
+}
+
+test "a folder is a folder card" {
+    provide { std.sys.Host } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bdragon_load_folder")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let shown: Shown = load(td.path(), 100.0, 100.0, 1.0)
+        assert kind_of(shown) == "folder"
+    }
+}
+
+test "a text file is a name card with its extension" {
+    provide { std.sys.Host } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bdragon_load_text")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path: str = td.join("notes.txt")?
+        std.sys.write_text(path, "not a picture")?
+        let shown: Shown = load(path, 100.0, 100.0, 1.0)
+        assert kind_of(shown) == "TXT"
+    }
+}
+
+test "a truncated JPEG is a name card" {
+    provide { std.sys.Host } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("bdragon_load_trunc")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let path: str = td.join("half.jpg")?
+        let jpeg: Vec<u8> = image.jpeg_encode(solid(64u32, 64u32, 90u8), 80)?
+        let cut: u64 = jpeg.len() / 2u64
+        std.sys.Fs.write(path, jpeg.slice(0u64, cut))?
+        let shown: Shown = load(path, 100.0, 100.0, 1.0)
+        assert kind_of(shown) == "JPG"
+    }
+}

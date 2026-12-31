@@ -3,7 +3,73 @@ namespace bdragon
 
 pub enum Shown { Picture { image: image.Image }, Name { kind: str } }
 
+/// The largest file `load` will read: a bigger one is a name card.
+priv const MAX_BYTES: u64 = 268_435_456
+
+/// The upper-case extension of `path`, or `file` when it has none.
+priv fn ext_label(path: str) -> str {
+    match std.path.extension_view(path) {
+        .Some(ext) => std.text.upper(ext),
+        .None => "file",
+    }
+}
+
+/// Pixels rounded to the nearest whole one, never zero when the size is positive.
+priv fn pixel_span(points: f32) -> u32 {
+    if points <= 0.0 {
+        return 0u32
+    }
+    let n: u32 = (points + 0.5).to_u32()
+    if n == 0u32 { 1u32 } else { n }
+}
+
+/// Decode at the requested pixel size, exploiting JPEG's reduced scales.
+priv fn decode_at(bytes: [u8], header: image.Header, caps: image.Caps, want_w: u32, want_h: u32) -> image.Image fails { image.Error } {
+    let decoded: image.Image = if header.format is image.Format.Jpeg {
+        image.jpeg_decode_with(bytes, caps, image.JpegOptions { scale: bdragoncore.jpeg_eighths(header.w, header.h, want_w, want_h) })?
+    } else {
+        image.decode(bytes, caps)?
+    }
+    if want_w == 0u32 || want_h == 0u32 || (decoded.w == want_w && decoded.h == want_h) {
+        return decoded
+    }
+    image.resample(decoded, want_w, want_h, image.Filter.Lanczos)?
+}
+
 /// The file at `path`, decoded to fit `max_w` by `max_h` points at `scale` pixels per point.
 pub fn load(path: str, max_w: f32, max_h: f32, scale: f32) -> Shown needs { std.sys.Fs } {
-    Shown.Name { kind: "file" }
+    let label: str = ext_label(path)
+    let st: std.sys.Stat = std.sys.Fs.stat(path) ?? return Shown.Name { kind: label }
+    if st.kind is std.sys.FileKind.Dir {
+        return Shown.Name { kind: "folder" }
+    }
+    if st.len > MAX_BYTES {
+        return Shown.Name { kind: label }
+    }
+    let bytes: Vec<u8> = std.sys.Fs.read(path) ?? return Shown.Name { kind: label }
+    let caps: image.Caps = image.Caps { max_pixels: image.MAX_RASTER_PIXELS }
+    let header: image.Header = image.inspect(bytes, caps) ?? return Shown.Name { kind: label }
+    let orient: u8 = bdragoncore.orientation(bytes)
+    // A turned picture swaps its sides, so it fits a box with the limits swapped.
+    let box_w: f32 = if bdragoncore.turned(orient) { max_h } else { max_w }
+    let box_h: f32 = if bdragoncore.turned(orient) { max_w } else { max_h }
+    let fitted: bdragoncore.Fit = bdragoncore.fit(header.w, header.h, box_w, box_h, scale)
+    let want_w: u32 = pixel_span(fitted.w * scale)
+    let want_h: u32 = pixel_span(fitted.h * scale)
+    let got: Result<image.Image, image.Error> = try {
+        .Ok(decode_at(bytes, header, caps, want_w, want_h)?)
+    } catch {
+        err => .Err(err),
+    }
+    let decoded: image.Image = match got {
+        .Ok(img) => img,
+        .Err(_) => return Shown.Name { kind: label },
+    }
+    let upright: Vec<u8> = bdragoncore.turn(decoded.pixels, decoded.w, decoded.h, orient)
+    let final_w: u32 = if bdragoncore.turned(orient) { decoded.h } else { decoded.w }
+    let final_h: u32 = if bdragoncore.turned(orient) { decoded.w } else { decoded.h }
+    if upright.len() != final_w.to_u64() * final_h.to_u64() * 4 {
+        return Shown.Name { kind: label }
+    }
+    Shown.Picture { image: image.Image { w: final_w, h: final_h, pixels: move upright } }
 }
