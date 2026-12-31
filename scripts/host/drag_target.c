@@ -152,6 +152,8 @@ int main(int argc, char **argv) {
     // The target's verdict: the check reads the URIs above and this line.
     printf("done accepted=%u finished=%u\n", accepted ? 1u : 0u, finished_sent ? 1u : 0u);
     fflush(stdout);
+    // A round trip first: the server may drop a closing client before it reads XdndFinished.
+    free(xcb_get_input_focus_reply(c, xcb_get_input_focus(c), NULL));
     xcb_disconnect(c);
     return finished_sent ? 0 : 1;
 }

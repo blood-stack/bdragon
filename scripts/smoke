@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# smoke: prove the popup's size, paint and drop, each on its own private X display.
+#
+# usage: scripts/smoke [--shot OUT.png] [-h|--help]
+#   --shot  also save the paint check's picture of the popup
+# Environment: BDRAGON_BIN (default: build/bdragon, built first)
+# Exit: 0 all passed, 1 a check failed, 2 usage, 3 missing tool
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$root/build/smoke
+checks=(drop many miss keys size paint)
+die() { echo "error: $*" >&2; exit 1; }
+
+# --- one check, inside xvfb-run ---
+start() { # start ARGS...: run the popup, wait until it is on screen, set pid, win and its geometry
+  "$bin" "$@" >"$log" 2>&1 &
+  pid=$!
+  win=
+  for _ in $(seq 1 100); do
+    win=$(xdotool search --onlyvisible --class bdragon 2>/dev/null | head -1)
+    [ -n "$win" ] && break
+    kill -0 "$pid" 2>/dev/null || die "the popup exited early: $(cat "$log")"
+    sleep 0.1
+  done
+  [ -n "$win" ] || die "no popup after 10 s: $(cat "$log")"
+  sleep 0.7 # the first frame
+  eval "$(xdotool getwindowgeometry --shell "$win" | sed 's/^/G_/')"
+}
+target() { # target: a drop window at the top left, away from the centred popup
+  "$work/drag-target" 10 10 >"$log.target" 2>&1 &
+  tpid=$!
+  for _ in $(seq 1 50); do grep -q '^ready ' "$log.target" && return; sleep 0.1; done
+  die "the drop target never appeared"
+}
+drag_to() { # drag_to X Y: press in the picture, cross to X Y, release
+  xdotool mousemove $((G_X + G_WIDTH / 2)) $((G_Y + G_HEIGHT / 2)) mousedown 1
+  sleep 0.1
+  xdotool mousemove_relative 12 0
+  sleep 0.3
+  xdotool mousemove "$1" "$2"
+  sleep 0.4
+  xdotool mouseup 1
+}
+exits_zero() { # exits_zero PID WHAT
+  timeout 6 tail --pid="$1" -f /dev/null || die "$2 did not exit"
+  wait "$1" || die "$2 exited with $?: $(cat "$log")"
+}
+expect_uris() { # expect_uris FILE...: exact list, in order
+  local f want=''
+  for f in "$@"; do f=${f// /%20}; want+="uri=file://$f"$'\n'; done
+  [ "$(grep '^uri=' "$log.target")" = "${want%$'\n'}" ] || die "wrong list: $(cat "$log.target")"
+  grep -qx 'done accepted=1 finished=1' "$log.target" || die "the drop did not finish"
+}
+run_drop() {
+  target; start -x "$work/a b.jpg"; drag_to 200 150
+  exits_zero "$tpid" "the target"; expect_uris "$work/a b.jpg"; exits_zero "$pid" "bdragon -x"
+}
+run_many() {
+  target; start -x "$work/tall.jpg" "$work/a b.jpg" "$work/wide.png"; drag_to 200 150
+  exits_zero "$tpid" "the target"; expect_uris "$work/tall.jpg" "$work/a b.jpg" "$work/wide.png"
+  exits_zero "$pid" "bdragon -x"
+}
+run_miss() {
+  start -x "$work/a b.jpg"; drag_to 200 150
+  sleep 1
+  kill -0 "$pid" 2>/dev/null || die "a missed drop closed the popup"
+  xdotool windowfocus "$win"; sleep 0.2; xdotool key Escape
+  exits_zero "$pid" "bdragon after Escape"
+}
+run_keys() {
+  start "$work/wide.png" "$work/tall.jpg"
+  local before=$G_WIDTH
+  xdotool windowfocus "$win"; sleep 0.2; xdotool key Right; sleep 1.5
+  eval "$(xdotool getwindowgeometry --shell "$win" | sed 's/^/G_/')"
+  [ "$G_WIDTH" -lt "$before" ] || die "Right did not show the portrait picture"
+  xdotool key q
+  exits_zero "$pid" "bdragon after q"
+}
+run_size() {
+  start "$work/tall.jpg"
+  # The frame takes 4 px and the caption 34 px; the rest is the 3:4 picture.
+  local pw=$((G_WIDTH - 4)) ph=$((G_HEIGHT - 38)) d
+  [ "$G_WIDTH" -le 1152 ] && [ "$G_HEIGHT" -le 649 ] || die "too large: ${G_WIDTH}x$G_HEIGHT"
+  [ "$G_HEIGHT" -ge 600 ] || die "too small: ${G_WIDTH}x$G_HEIGHT"
+  d=$((pw * 4 - ph * 3)); d=${d#-}
+  [ "$d" -le 8 ] || die "not 3:4: ${pw}x$ph"
+  kill "$pid"
+}
+run_paint() {
+  start "$work/wide.png" "$work/tall.jpg"
+  # A Vulkan surface is not in the window's own pixmap, so crop the root.
+  import -window root "$work/root.png"
+  convert "$work/root.png" -crop "${G_WIDTH}x$G_HEIGHT+$G_X+$G_Y" +repage "$work/popup.png"
+  local corner rule mean
+  corner=$(convert "$work/popup.png" -format '%[hex:p{0,0}]' info:)
+  [ "${corner:0:6}" = 650B19 ] || die "the corner is #$corner, not #650B19"
+  # The caption is the last 32 px above the frame, with the bright rule on top of it.
+  rule=$(convert "$work/popup.png" -format "%[hex:p{100,$((G_HEIGHT - 35))}]" info:)
+  [ "${rule:0:6}" = EA2A43 ] || die "no red rule above a bottom caption: #$rule"
+  mean=$(convert "$work/popup.png" -format '%[fx:mean]' info:)
+  awk -v m="$mean" 'BEGIN { exit !(m > 0.01) }' || die "the popup is black (mean $mean)"
+  kill "$pid"
+}
+if [ "${1:-}" = --inside ]; then
+  name=$2 bin=$3 log=$work/$2.$$.log
+  trap 'kill ${pid:-} ${tpid:-} 2>/dev/null' EXIT
+  "run_$name"
+  exit 0
+fi
+
+# --- the whole run ---
+shot=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --shot) [ $# -ge 2 ] || { echo "error: --shot needs a file" >&2; exit 2; }; shot=$2; shift 2 ;;
+    *) echo "error: unknown option $1" >&2; exit 2 ;;
+  esac
+done
+for t in xvfb-run xdotool convert import; do
+  command -v "$t" >/dev/null || { echo "error: $t not found" >&2; exit 3; }
+done
+bin=${BDRAGON_BIN:-$root/build/bdragon}
+[ -n "${BDRAGON_BIN:-}" ] || "$root/scripts/build" --check >/dev/null || die "the build failed"
+rm -rf "$work"; mkdir -p "$work"
+# shellcheck disable=SC2046 # pkg-config prints separate words
+"$root/scripts/cc" -O1 -Wall -Wextra -Werror $(pkg-config --cflags xcb) "$root/scripts/host/drag_target.c" \
+  -o "$work/drag-target" $(pkg-config --libs xcb) || die "the drop target did not build"
+convert -size 300x200 gradient:'#ea2a43-#101011' "$work/a b.jpg"
+convert -size 3000x4000 gradient:'#f4f2ee-#650b19' "$work/tall.jpg"
+convert -size 1600x1000 plasma:'#ea2a43-#1b1718' -seed 7 "$work/wide.png"
+export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+unset WAYLAND_DISPLAY
+pids=() i=0
+for n in "${checks[@]}"; do
+  xvfb-run -a -n $((210 + 10 * i++)) -s "-screen 0 1920x1080x24 -noreset" "$0" --inside "$n" "$bin" >"$work/$n.out" 2>&1 &
+  pids+=($!)
+done
+failed=0
+for i in "${!checks[@]}"; do
+  if wait "${pids[$i]}"; then echo "PASS smoke ${checks[$i]}"
+  else echo "FAIL smoke ${checks[$i]}: $(tail -3 "$work/${checks[$i]}.out")"; failed=1; fi
+done
+[ "$failed" -eq 0 ] || exit 1
+[ -z "$shot" ] || cp "$work/popup.png" "$shot"
+echo "PASS smoke ${#checks[@]} checks"
