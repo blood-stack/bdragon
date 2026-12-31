@@ -1,7 +1,7 @@
 // Compose assets/social-preview.png (1280x640) from the real popup capture.
 // Run: node scripts/social-preview.mjs
 // Needs Google Chrome and a checkout whose package.json resolves @playwright/test;
-// set PLAYWRIGHT_FROM=/path/to/checkout/package.json to point at it.
+// PLAYWRIGHT_FROM=/path/to/checkout/package.json is required.
 // The popup comes from scripts/capture, so this card never invents UI.
 import { readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url'
 const out = fileURLToPath(new URL('../assets/social-preview.png', import.meta.url))
 const shots = fileURLToPath(new URL('../assets/popup.png', import.meta.url))
 const fonts = fileURLToPath(new URL('../assets/fonts/', import.meta.url))
-const from = process.env.PLAYWRIGHT_FROM ?? '/home/kevin/coding/portfolio-site/package.json'
+const from = process.env.PLAYWRIGHT_FROM
+if (!from) throw new Error("Set PLAYWRIGHT_FROM to a package.json that resolves @playwright/test")
 const { chromium } = createRequire(from)('@playwright/test')
 
 const data = async (path) => `data:image/png;base64,${(await readFile(path)).toString('base64')}`

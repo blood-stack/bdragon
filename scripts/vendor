@@ -12,7 +12,7 @@ case "${1:-}" in
 esac
 cd "$(dirname "$0")/.."
 commit=0d07ddcf89721ce27cff19f8a346029fc0f28937 # v0.0.22
-src=${BLOOD_SRC:-/home/kevin/coding/blood/official/blood-code}
+src=${BLOOD_SRC:-../official/blood-code}
 stamp="$commit
 $(sha256sum patches/ui/*.patch)"
 [ "$(cat pkg/.stamp 2>/dev/null)" = "$stamp" ] && exit 0
