@@ -118,7 +118,7 @@ Replace `args` with `picture`, `load`, `window` or `smoke`. `{{CARD}}` is the pr
 3. `core/package.blood`: name `bdragoncore`. `app/package.blood`: name `bdragon`, entry `bdragon.main`,
    `ffi: Ffi {}`, deps `bdragoncore`, `image`, and `ui` with `allow_ffi: true`.
 4. `scripts/vendor`: archive those `pkg/` folders from commit `0d07ddcf89721ce27cff19f8a346029fc0f28937`
-   (v0.0.22) of `/home/kevin/coding/blood/official/blood-code`, overridable with `BLOOD_SRC`. Build
+   (v0.0.22) of `../official/blood-code`, overridable with `BLOOD_SRC`. Build
    `pkg.new`, apply every patch once in name order, stamp the commit plus patch hashes, then swap it in.
    Do nothing when the stamp matches. Do not copy bond's reverse-apply check: it breaks when two patches
    touch the same lines, as `dragout` and `dragwait` do.
@@ -200,7 +200,7 @@ truncated JPEG. Commit: `feat(app): load pictures at display size`.
 2. Query the monitor, load the first file, upload with `upload_image`, then `set_logical_size`,
    `set_panel_origin`, `set_visible(true)` and `set_cursor(.Pointer)`.
 3. Load a neighbour only when it is browsed to. Call `release_image` on the old picture.
-4. Follow the raw-event loop in `/home/kevin/coding/blood/bond/app/app.blood:857`: `Scene.open`,
+4. Follow the raw-event loop in `../bond/app/app.blood:857`: `Scene.open`,
    `step_with`, `present`, `poll_inputs_with`, with `EV_DOWN`, `EV_MOVE` and `EV_UP` read from the raw
    stream. Coordinates are sixteenths of a point. Do not use `View.on_drag`; bond found it never starts.
    Poll with a 50 ms wait rather than bond's busy 4 ms loop.
@@ -254,7 +254,7 @@ Do card {{CARD}} from plans/bdragon.md, and nothing else.
 1. Read these plan sections: Measured facts, Contract, and card {{CARD}}. Then read your stub files.
 2. Your folder is a Git worktree. Run `pwd` and use only paths below it. Edit only the files the card
    table lists for {{CARD}}. Never edit pkg/, patches/ or another card's files. You may read
-   /home/kevin/coding/blood/bond, but never change it.
+   ../bond, but never change it.
 3. Signatures are fixed. Add only the `needs` and `fails` clauses the compiler asks for. If a signature
    cannot work, stop and report why.
 4. Blood is newer than your training. Look up syntax and APIs with `blood guide TOPIC`,
@@ -298,3 +298,10 @@ Rollback: revert the linux-config commit and re-apply the two files. `dragon` st
 - No picture follows the pointer during a drag; bond's drag source has none.
 - HEIC and video show a name card. X11 only, like the current desktop.
 - Left out: dragon's `--target`, `--stdin`, `--icon-only` and `--thumb-size`; the shortcuts use none.
+
+## Publish (2026-12-31)
+
+- [x] Public repository `blood-stack/bdragon`, with topics and a generated 1280x640 card.
+- [x] Section 31 on bloodstack.dev, with a drag sample tested in Chrome.
+- [ ] Upload `assets/social-preview.png` under Settings, General, Social preview.
+- [ ] Speed gate: start-up is over 500 ms, so the linux-config shortcuts still run `dragon`.

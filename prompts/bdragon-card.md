@@ -3,7 +3,7 @@ Do card {{CARD}} from plans/bdragon.md, and nothing else.
 1. Read these plan sections: Measured facts, Contract, and card {{CARD}}. Then read your stub files.
 2. Your folder is a Git worktree. Run `pwd` and use only paths below it. Edit only the files the card
    table lists for {{CARD}}. Never edit pkg/, patches/ or another card's files. You may read
-   /home/kevin/coding/blood/bond, but never change it.
+   ../bond, but never change it.
 3. Signatures are fixed. Add only the `needs` and `fails` clauses the compiler asks for. If a signature
    cannot work, stop and report why.
 4. Blood is newer than your training. Look up syntax and APIs with `blood guide TOPIC`,
