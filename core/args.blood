@@ -4,13 +4,86 @@ namespace bdragoncore
 /// What the command line asked for; `bad` says why it was refused.
 pub struct Args { help: bool = false, version: bool = false, and_exit: bool = false, files: Vec<str> = [], bad: str = "" }
 
-pub fn parse_args(args: [str]) -> Args { Args {} }
+/// Reads `[-x|--and-exit] [-h|--help] [--version] [--] FILE...`. Every argument is a file after `--`.
+pub fn parse_args(args: [str]) -> Args {
+    let out: Args = Args {}
+    let i: u64 = 0u64
+    let only_files: bool = false
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if only_files {
+            out.files.push(a)
+        } else if a == "--" {
+            only_files = true
+        } else if a == "-x" || a == "--and-exit" {
+            out.and_exit = true
+        } else if a == "-h" || a == "--help" {
+            out.help = true
+        } else if a == "--version" {
+            out.version = true
+        } else if a.len() > 1u64 && a.starts_with("-") {
+            out.bad = "unknown option `${a}`"
+            return out
+        } else {
+            out.files.push(a)
+        }
+        i += 1u64
+    }
+    if out.files.is_empty() && !out.help && !out.version {
+        out.bad = "no files"
+    }
+    out
+}
 
 /// "2 / 5" for the second of five files; nothing for a single file. `at` counts from 0.
-pub fn count_label(at: u64, total: u64) -> str { "" }
+pub fn count_label(at: u64, total: u64) -> str {
+    if total < 2u64 { return "" }
+    "${at + 1u64} / ${total}"
+}
 
 /// The next or previous file, stopping at both ends.
-pub fn step(at: u64, total: u64, forward: bool) -> u64 { 0u64 }
+pub fn step(at: u64, total: u64, forward: bool) -> u64 {
+    if forward {
+        if at + 1u64 < total { at + 1u64 } else { at }
+    } else if at > 0u64 {
+        at - 1u64
+    } else {
+        0u64
+    }
+}
 
 /// `name` in at most `max` characters, cut in the middle with "…" so the extension stays.
-pub fn short_name(name: str, max: u64) -> str { "" }
+pub fn short_name(name: str, max: u64) -> str {
+    let chars: Vec<u32> = Vec.new()
+    for c: u32 in name.chars() {
+        chars.push(c)
+    }
+    let n: u64 = chars.len()
+    if n <= max { return name.clone() }
+    if max == 0u64 { return "" }
+    if max == 1u64 { return "…" }
+    let budget: u64 = max - 1u64
+    // The dot before the extension, or `n` when the name has none.
+    let dot: u64 = n
+    let i: u64 = 0u64
+    while i < n {
+        if chars[i] == 46u32 { dot = i }
+        i += 1u64
+    }
+    let ext: u64 = n - dot
+    let back: u64 = if dot > 0u64 && ext <= budget { ext } else { budget / 2u64 }
+    let front: u64 = budget - back
+    let out: str = ""
+    let j: u64 = 0u64
+    while j < front {
+        out.push_scalar(chars[j])
+        j += 1u64
+    }
+    out.push("…")
+    j = n - back
+    while j < n {
+        out.push_scalar(chars[j])
+        j += 1u64
+    }
+    out
+}

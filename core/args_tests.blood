@@ -1,0 +1,77 @@
+namespace bdragoncore
+
+/// The scalars in `s`, so a test can say how many characters a short name kept.
+priv fn char_count(s: str) -> u64 {
+    let n: u64 = 0u64
+    for _c: u32 in s.chars() {
+        n += 1u64
+    }
+    n
+}
+
+test "a_file_after_x_keeps_both" {
+    let a: Args = parse_args(["-x", "FILE"])
+    assert a.and_exit
+    assert a.files.len() == 1u64
+    assert a.files[0] == "FILE"
+    assert a.bad.is_empty()
+}
+
+test "and_exit_may_follow_the_file" {
+    let a: Args = parse_args(["FILE", "--and-exit"])
+    assert a.and_exit
+    assert a.files.len() == 1u64
+    assert a.files[0] == "FILE"
+}
+
+test "a_double_dash_stops_option_reading" {
+    let a: Args = parse_args(["--", "-odd.jpg"])
+    assert a.bad.is_empty()
+    assert a.files.len() == 1u64
+    assert a.files[0] == "-odd.jpg"
+    let many: Args = parse_args(["one", "--", "-two", "three"])
+    assert many.files.len() == 3u64
+    assert many.files[2] == "three"
+}
+
+test "no_files_is_bad" {
+    let a: Args = parse_args([])
+    assert !a.bad.is_empty()
+    assert a.files.is_empty()
+}
+
+test "an_unknown_option_names_itself" {
+    let a: Args = parse_args(["--nope"])
+    assert a.bad == "unknown option `--nope`"
+}
+
+test "the_count_is_only_for_several_files" {
+    assert count_label(0u64, 1u64) == ""
+    assert count_label(1u64, 5u64) == "2 / 5"
+    assert count_label(0u64, 5u64) == "1 / 5"
+    assert count_label(0u64, 0u64) == ""
+}
+
+test "step_stops_at_both_ends" {
+    assert step(0u64, 5u64, false) == 0u64
+    assert step(4u64, 5u64, true) == 4u64
+    assert step(2u64, 5u64, true) == 3u64
+    assert step(2u64, 5u64, false) == 1u64
+    assert step(0u64, 1u64, true) == 0u64
+    assert step(0u64, 0u64, true) == 0u64
+}
+
+test "short_name_keeps_the_extension" {
+    assert short_name("short.jpg", 20u64) == "short.jpg"
+    let cut: str = short_name("a very long photo name.jpg", 12u64)
+    assert cut.ends_with(".jpg")
+    assert char_count(cut) == 12u64
+}
+
+test "short_name_keeps_non_ascii_whole" {
+    let cut: str = short_name("aébcdefghé.jpg", 8u64)
+    assert cut == "aéb….jpg"
+    assert char_count(cut) == 8u64
+    let more: str = short_name("héllo wörld picture.jpg", 10u64)
+    assert more == "héllo….jpg"
+}
